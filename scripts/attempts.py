@@ -3,7 +3,7 @@
 
 Usage:
   scripts/attempts.py sync [--handle mortezamalekey]   # pull from Codeforces API
-  scripts/attempts.py list [-n 50] [--failed]          # latest N, newest at bottom
+  scripts/attempts.py list [-n 50] [--failed] [--wrap]  # latest N, newest at bottom
   scripts/attempts.py set 2131D --time 35 --result AC --reason "off by one"
 
 `sync` only fills empty fields, so values you set by hand are never overwritten.
@@ -259,7 +259,7 @@ def ask(files):
         conn.commit()
 
 
-def show(conn, where="1", limit=50):
+def show(conn, where="1", limit=50, wrap=False):
     rows = conn.execute(
         f"""SELECT q.id_in_provider, q.name, q.rating, a.mode, a.result,
                    a.time_taken_min, a.verdicts, a.failure_reason, a.description,
@@ -302,23 +302,46 @@ def show(conn, where="1", limit=50):
         "practice": "dim",
         "upsolve": "yellow",
     }
+    verdict_style = {
+        "WA": "red",
+        "TLE": "yellow",
+        "MLE": "magenta",
+        "RE": "red3",
+        "CE": "cyan",
+        "ILE": "yellow",
+    }
+
+    def style_verdicts(v):
+        """Colorize each verdict token of e.g. 'WA x2, TLE x1' separately."""
+        if not v:
+            return ""
+        return "  ".join(
+            f"[{verdict_style.get(k, 'red')}]{k} x{n}[/]"
+            for k, n in (t.strip().rsplit(" x", 1) for t in v.split(","))
+        )
 
     table = Table(
         box=box.ROUNDED,
-        header_style="bold",
+        border_style="grey37",
+        header_style="bold white on grey23",
         row_styles=["", "on grey11"],
-        title=f"Last {len(rows)} attempts",
-        caption="newest at bottom",
+        title=f"[bold cyan]Last {len(rows)} attempts[/bold cyan]",
+        title_justify="left",
+        caption="[dim]newest at bottom[/dim]",
+        caption_justify="left",
+        padding=(0, 1),
     )
+    # in truncate mode long text is cut with "…" instead of continuing on a new line
+    fit = {} if wrap else {"overflow": "ellipsis", "no_wrap": True}
     table.add_column("problem", style="bold", no_wrap=True)
     table.add_column("name", max_width=26, overflow="ellipsis", no_wrap=True)
     table.add_column("rating", justify="right")
     table.add_column("mode")
     table.add_column("result")
     table.add_column("min", justify="right")
-    table.add_column("verdicts", style="red")
-    table.add_column("reason", max_width=30)
-    table.add_column("description", max_width=40)
+    table.add_column("verdicts")
+    table.add_column("reason", max_width=30, **fit)
+    table.add_column("description", max_width=40, **fit)
     table.add_column("date", style="dim", no_wrap=True)
 
     for pid, name, rating, mode, result, mins, verdicts, reason, desc, at in rows:
@@ -329,7 +352,7 @@ def show(conn, where="1", limit=50):
             f"[{mode_style.get(mode, '')}]{mode or ''}[/]",
             f"[{result_style.get(result, '')}]{result or ''}[/]",
             "" if mins is None else str(mins),
-            verdicts or "",
+            style_verdicts(verdicts),
             reason or "",
             desc or "",
             (at or "")[:10],
@@ -349,6 +372,12 @@ def main():
         help="only problems with failed submissions",
     )
     l.add_argument("-n", type=int, default=50, help="how many latest rows (0 = all)")
+    l.add_argument(
+        "-w",
+        "--wrap",
+        action="store_true",
+        help="wrap long reason/description onto the next line instead of cutting with '…'",
+    )
     e = sub.add_parser("set")
     e.add_argument("problem", help="e.g. 2131D")
     e.add_argument("--time", type=int, help="minutes taken")
@@ -406,6 +435,7 @@ def main():
             connect(),
             "a.wrong_submissions > 0 OR a.result != 'AC'" if args.failed else "1",
             limit=args.n,
+            wrap=args.wrap,
         )
 
 
